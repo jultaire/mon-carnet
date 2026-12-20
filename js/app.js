@@ -221,7 +221,7 @@ async function ecranVerrou() {
 <p class="gros">Votre carnet santé est prêt.</p>
 <form data-form="recevoir" class="pile">
 <label for="v-code">Tapez le code qu'on vous a donné</label>
-<input id="v-code" name="code" type="text" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="6" required>
+<input id="v-code" name="code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="6" required>
 <p class="aide">Ce code servira chaque fois que vous ouvrirez votre carnet. Gardez-le sur papier.</p>
 <button class="btn-principal btn-geant">Ouvrir mon carnet</button>
 <p id="etat-v" role="status" class="aide"></p></form></main>`;
