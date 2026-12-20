@@ -216,16 +216,6 @@ function cleRecue() {
 
 async function ecranVerrou() {
   const existe = await C.existe();
-  if (!existe && cleRecue()) {
-    return `<main class="verrou" id="contenu"><h1 tabindex="-1">Bonjour</h1>
-<p class="gros">Votre carnet santé est prêt.</p>
-<form data-form="recevoir" class="pile">
-<label for="v-code">Tapez le code qu'on vous a donné</label>
-<input id="v-code" name="code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="6" required>
-<p class="aide">Ce code servira chaque fois que vous ouvrirez votre carnet. Gardez-le sur papier.</p>
-<button class="btn-principal btn-geant">Ouvrir mon carnet</button>
-<p id="etat-v" role="status" class="aide"></p></form></main>`;
-  }
   if (existe && cleRecue()) history.replaceState(null, '', '#/accueil');
   const msg = S.message ? `<p class="message" role="status">${esc(S.message)}</p>` : '';
   S.message = null;
@@ -246,8 +236,14 @@ async function ecranVerrou() {
 <button type="button" class="lien-bouton" data-act="sans-install">Continuer sans installer</button></main>`;
   }
   if (!existe) {
-    return `<main class="verrou" id="contenu"><h1 tabindex="-1">Mon carnet santé</h1>${msg}${install}
-<section class="carte carte-rdv"><h2>Vous avez reçu votre carnet ?</h2>
+    return `<main class="verrou" id="contenu"><h1 tabindex="-1">Bonjour</h1>${msg}
+<form data-form="premier" class="pile">
+<label for="p-code">Tapez votre code</label>
+<input id="p-code" name="code" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+<button class="btn-principal btn-geant">Ouvrir mon carnet</button>
+<p id="etat-p" role="status" class="aide"></p></form>
+<details class="replie"><summary>Autres options</summary>
+<section class="carte"><h2>Ouvrir un fichier de sauvegarde</h2>
 <p>Choisissez le fichier reçu, puis tapez le code qu'on vous a donné.</p>
 <form data-form="restaurer" class="pile">
 <label class="btn btn-fichier" for="r-fichier">1. Choisir le fichier reçu</label><input id="r-fichier" class="sr" type="file" name="fichier" accept=".json,application/json" required data-change="fichier-choisi">
@@ -266,7 +262,7 @@ async function ecranVerrou() {
 <p class="avis">Ce code ne peut pas être récupéré s'il est oublié, même par vos proches. Notez-le sur papier et rangez-le en lieu sûr.</p>
 <button class="btn-principal">Créer mon carnet</button>
 <p id="etat" role="status" class="aide"></p>
-</form></details></main>`;
+</form></details></details></main>`;
   }
   return `<main class="verrou" id="contenu"><h1 tabindex="-1">Mon carnet santé</h1>${msg}
 <form data-form="ouvrir" class="pile">
@@ -1262,37 +1258,33 @@ const changements = {
   }
 };
 
-function b64url(t) {
-  const b = atob(t.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - t.length % 4) % 4));
-  return Uint8Array.from(b, c => c.charCodeAt(0));
-}
-
 const formulaires = {
-  recevoir: async f => {
+  premier: async f => {
     const code = String(new FormData(f).get('code')).trim();
-    const etat = document.getElementById('etat-v');
+    const etat = document.getElementById('etat-p');
     const btn = f.querySelector('button');
-    if (code.length < 6) { etat.textContent = 'Le code doit avoir au moins 6 caractères.'; return; }
     btn.disabled = true; etat.textContent = 'Ouverture de votre carnet…';
+    let paquet = null;
+    try { const r = await fetch('recu/carnet.json', { cache: 'no-store' }); if (r.ok) paquet = await r.json(); } catch { /* hors ligne */ }
+    if (!paquet) { btn.disabled = false; etat.textContent = "Impossible de récupérer le carnet. Vérifiez la connexion Internet et réessayez."; return; }
     let dos;
     try {
-      const k = await crypto.subtle.importKey('raw', b64url(cleRecue()), 'AES-GCM', false, ['decrypt']);
-      const rep = await fetch('recu/carnet.bin', { cache: 'no-store' });
-      if (!rep.ok) throw new Error('absent');
-      const brut = new Uint8Array(await rep.arrayBuffer());
-      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: brut.slice(0, 12) }, k, brut.slice(12));
+      const u8 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+      const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+      const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: u8(paquet.sel), iterations: paquet.iterations, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8(paquet.iv) }, k, u8(paquet.ct));
       dos = JSON.parse(new TextDecoder().decode(pt));
     } catch {
-      btn.disabled = false;
-      etat.textContent = "Le carnet n'a pas pu être ouvert. Vérifiez la connexion Internet, ou demandez un nouveau lien.";
+      btn.disabled = false; f.reset();
+      etat.textContent = 'Code incorrect. Réessayez.';
+      f.querySelector('input').focus();
       return;
     }
     D = completer({ ...donneesVides(), ...dos.donnees });
-    journal('Réception du carnet préparé');
+    journal('Première ouverture du carnet');
     await C.creer(code, D);
     history.replaceState(null, '', '#/accueil');
     await apresOuverture();
-    S.message = "Votre carnet est prêt. Gardez votre code sur papier.";
     afficher();
   },
   creer: async f => {

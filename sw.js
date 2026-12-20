@@ -1,5 +1,5 @@
 // Ne met en cache QUE les fichiers de l'application (aucune donnée médicale ne transite par le réseau).
-const CACHE = 'carnet-v4';
+const CACHE = 'carnet-v5';
 const FICHIERS = ['./', './index.html', './styles.css', './js/app.js', './js/coffre.js', './js/enregistreur.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
