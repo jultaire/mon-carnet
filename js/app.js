@@ -213,15 +213,34 @@ async function ecranVerrou() {
   const existe = await C.existe();
   const msg = S.message ? `<p class="message" role="status">${esc(S.message)}</p>` : '';
   S.message = null;
-  const install = (estIOS() && !estInstallee()) ? `<div class="avis"><p><strong>Avant de commencer sur iPhone ou iPad :</strong> installez d'abord l'application. Touchez le bouton Partager <span aria-hidden="true">⬆︎</span>, puis « Sur l'écran d'accueil ». Ouvrez ensuite l'application à partir de sa nouvelle icône et créez votre code à ce moment-là.</p><p>Le carnet créé dans Safari et celui de l'icône sont séparés.</p></div>` : '';
+  const install = (estIOS() && !estInstallee()) ? `<div class="avis"><p><strong>Avant de commencer sur iPhone ou iPad :</strong> installez d'abord l'application. Touchez le bouton Partager <span aria-hidden="true">⬆︎</span>, puis « Sur l'écran d'accueil ». Ouvrez ensuite l'application à partir de sa nouvelle icône.</p></div>` : '';
   const restaurer = `<details class="replie"><summary>Restaurer une sauvegarde</summary>
 <form data-form="restaurer" class="pile">
 <label for="r-fichier">Fichier de sauvegarde</label><input id="r-fichier" type="file" name="fichier" accept=".json,application/json" required>
 <label for="r-code">Code d'accès de cette sauvegarde</label><input id="r-code" type="password" name="code" autocomplete="current-password" required>
 <button class="btn">Restaurer</button></form></details>`;
+  if (!existe && estIOS() && !estInstallee() && !S.sansInstall) {
+    return `<main class="verrou" id="contenu"><h1 tabindex="-1">Mon carnet santé</h1>
+<p class="gros">Première étape : ajouter le carnet à votre écran d'accueil.</p>
+<ol class="etapes">
+<li>Touchez le bouton <strong>Partager</strong> de Safari (le carré avec une flèche vers le haut), en bas de l'écran.</li>
+<li>Faites glisser vers le haut et touchez <strong>Sur l'écran d'accueil</strong>.</li>
+<li>Touchez <strong>Ajouter</strong>.</li>
+<li>Fermez Safari et touchez la nouvelle icône <strong>Mon carnet</strong>.</li></ol>
+<button type="button" class="lien-bouton" data-act="sans-install">Continuer sans installer</button></main>`;
+  }
   if (!existe) {
     return `<main class="verrou" id="contenu"><h1 tabindex="-1">Mon carnet santé</h1>${msg}${install}
-<p>Bienvenue. Choisissez un code d'accès pour protéger votre carnet. Tout ce que vous y mettrez sera chiffré sur cet appareil.</p>
+<section class="carte carte-rdv"><h2>Vous avez reçu votre carnet ?</h2>
+<p>Choisissez le fichier reçu, puis tapez le code qu'on vous a donné.</p>
+<form data-form="restaurer" class="pile">
+<label class="btn btn-fichier" for="r-fichier">1. Choisir le fichier reçu</label><input id="r-fichier" class="sr" type="file" name="fichier" accept=".json,application/json" required data-change="fichier-choisi">
+<p id="r-nom" class="aide" role="status">Aucun fichier choisi.</p>
+<label for="r-code">2. Le code</label><input id="r-code" type="password" name="code" autocomplete="current-password" required>
+<button class="btn-principal">3. Ouvrir mon carnet</button>
+<p id="etat-r" role="status" class="aide"></p></form></section>
+<details class="replie"><summary>Créer un nouveau carnet vide</summary>
+<p>Choisissez un code d'accès pour protéger votre carnet. Tout ce que vous y mettrez sera chiffré sur cet appareil.</p>
 <form data-form="creer" class="pile">
 <label for="c-code">Nouveau code (au moins 6 caractères)</label>
 <input id="c-code" type="password" name="code" autocomplete="new-password" minlength="6" required>
@@ -231,7 +250,7 @@ async function ecranVerrou() {
 <p class="avis">Ce code ne peut pas être récupéré s'il est oublié, même par vos proches. Notez-le sur papier et rangez-le en lieu sûr.</p>
 <button class="btn-principal">Créer mon carnet</button>
 <p id="etat" role="status" class="aide"></p>
-</form>${restaurer}</main>`;
+</form></details></main>`;
   }
   return `<main class="verrou" id="contenu"><h1 tabindex="-1">Mon carnet santé</h1>${msg}
 <form data-form="ouvrir" class="pile">
@@ -1096,6 +1115,7 @@ async function verrouiller(auto) {
 
 const actions = {
   verrouiller: () => verrouiller(false),
+  'sans-install': () => { S.sansInstall = true; afficher(); },
   'toutes-questions': b => { S.toutes[b.dataset.id] = !S.toutes[b.dataset.id]; afficher(); },
   'enr-demarrer': () => demarrerEnregistrement(),
   'enr-pause': () => { if (!S.rec) return; if (S.rec.etat === 'pause') S.rec.reprendre(); else S.rec.pause(); afficher(); },
@@ -1171,6 +1191,7 @@ const actions = {
 };
 
 const changements = {
+  'fichier-choisi': el => { const z = document.getElementById('r-nom'); if (z) z.textContent = el.files[0] ? `Fichier choisi : ${el.files[0].name}` : 'Aucun fichier choisi.'; },
   accord: el => { const b = document.getElementById('btn-demarrer'); if (b) b.disabled = !el.checked; },
   'q-cochee': async el => { const q = parId('questions', el.dataset.id); q.cochee = el.checked; el.closest('.question').classList.toggle('posee', el.checked); await sauver(); },
   'q-statut': async el => { const q = parId('questions', el.dataset.id); q.statut = el.value; const s = el.closest('details').querySelector('summary'); s.textContent = 'Réponse' + (q.statut ? ' — ' + libelle(STATUTS_Q, q.statut) : ''); await sauver(); },
@@ -1277,12 +1298,15 @@ const formulaires = {
     try { ver = await C.verifierSauvegarde(await fichier.text(), String(fd.get('code'))); }
     catch { alert('Ce fichier n\'est pas une sauvegarde valide.'); return; }
     if (!ver) { alert('Le code ne correspond pas à cette sauvegarde.'); return; }
-    if (!confirm('Remplacer tout le carnet de cet appareil par cette sauvegarde ?')) return;
     if (S.rec) { alert('Arrêtez d\'abord l\'enregistrement en cours.'); return; }
+    if (await C.existe() && !confirm('Remplacer tout le carnet de cet appareil par cette sauvegarde ?')) return;
+    const etat = document.getElementById('etat-r'); if (etat) etat.textContent = 'Ouverture…';
     await C.restaurerSauvegarde(ver);
     D = null;
-    S.message = 'Sauvegarde restaurée. Ouvrez le carnet avec le code de cette sauvegarde.';
+    const r = await C.ouvrir(String(fd.get('code')));
     history.replaceState(null, '', '#/accueil');
+    if (r.ok) { await apresOuverture(); C.demanderStockagePersistant(); S.message = 'Votre carnet est prêt.'; }
+    else S.message = 'Carnet restauré. Tapez votre code pour l\'ouvrir.';
     afficher();
   },
   modifier: f => soumettreModif(f),

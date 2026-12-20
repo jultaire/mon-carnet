@@ -214,3 +214,6 @@ html.detaille a.si-detaille, html.detaille button.si-detaille.lien-bouton { disp
   .imp-evt ul { margin: 0.1rem 0 0.2rem; }
   .imp-note { font-size: 9pt; color: #333; }
 }
+
+.etapes { padding-left: 1.4rem; font-size: 1.1rem; }
+.etapes li { margin: 0.8rem 0; }
