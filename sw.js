@@ -1,5 +1,5 @@
 // Ne met en cache QUE les fichiers de l'application (aucune donnée médicale ne transite par le réseau).
-const CACHE = 'carnet-v2';
+const CACHE = 'carnet-v3';
 const FICHIERS = ['./', './index.html', './styles.css', './js/app.js', './js/coffre.js', './js/enregistreur.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
@@ -12,7 +12,8 @@ self.addEventListener('activate', e => {
 // Réseau d'abord (pour recevoir les mises à jour), cache si hors ligne.
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const u = new URL(req.url);
+  if (req.method !== 'GET' || u.origin !== self.location.origin || u.pathname.includes('/recu/')) return;
   e.respondWith(
     fetch(req).then(r => {
       if (r.ok) { const copie = r.clone(); caches.open(CACHE).then(c => c.put(req, copie)); }

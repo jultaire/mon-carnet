@@ -209,8 +209,24 @@ function apresRendu() {
 const estIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const estInstallee = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
+function cleRecue() {
+  const m = location.hash.match(/^#\/recevoir\?k=([A-Za-z0-9_-]{43})/);
+  return m ? m[1] : null;
+}
+
 async function ecranVerrou() {
   const existe = await C.existe();
+  if (!existe && cleRecue()) {
+    return `<main class="verrou" id="contenu"><h1 tabindex="-1">Bonjour</h1>
+<p class="gros">Votre carnet santé est prêt.</p>
+<form data-form="recevoir" class="pile">
+<label for="v-code">Tapez le code qu'on vous a donné</label>
+<input id="v-code" name="code" type="text" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="6" required>
+<p class="aide">Ce code servira chaque fois que vous ouvrirez votre carnet. Gardez-le sur papier.</p>
+<button class="btn-principal btn-geant">Ouvrir mon carnet</button>
+<p id="etat-v" role="status" class="aide"></p></form></main>`;
+  }
+  if (existe && cleRecue()) history.replaceState(null, '', '#/accueil');
   const msg = S.message ? `<p class="message" role="status">${esc(S.message)}</p>` : '';
   S.message = null;
   const install = (estIOS() && !estInstallee()) ? `<div class="avis"><p><strong>Avant de commencer sur iPhone ou iPad :</strong> installez d'abord l'application. Touchez le bouton Partager <span aria-hidden="true">⬆︎</span>, puis « Sur l'écran d'accueil ». Ouvrez ensuite l'application à partir de sa nouvelle icône.</p></div>` : '';
@@ -1246,7 +1262,39 @@ const changements = {
   }
 };
 
+function b64url(t) {
+  const b = atob(t.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - t.length % 4) % 4));
+  return Uint8Array.from(b, c => c.charCodeAt(0));
+}
+
 const formulaires = {
+  recevoir: async f => {
+    const code = String(new FormData(f).get('code')).trim();
+    const etat = document.getElementById('etat-v');
+    const btn = f.querySelector('button');
+    if (code.length < 6) { etat.textContent = 'Le code doit avoir au moins 6 caractères.'; return; }
+    btn.disabled = true; etat.textContent = 'Ouverture de votre carnet…';
+    let dos;
+    try {
+      const k = await crypto.subtle.importKey('raw', b64url(cleRecue()), 'AES-GCM', false, ['decrypt']);
+      const rep = await fetch('recu/carnet.bin', { cache: 'no-store' });
+      if (!rep.ok) throw new Error('absent');
+      const brut = new Uint8Array(await rep.arrayBuffer());
+      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: brut.slice(0, 12) }, k, brut.slice(12));
+      dos = JSON.parse(new TextDecoder().decode(pt));
+    } catch {
+      btn.disabled = false;
+      etat.textContent = "Le carnet n'a pas pu être ouvert. Vérifiez la connexion Internet, ou demandez un nouveau lien.";
+      return;
+    }
+    D = completer({ ...donneesVides(), ...dos.donnees });
+    journal('Réception du carnet préparé');
+    await C.creer(code, D);
+    history.replaceState(null, '', '#/accueil');
+    await apresOuverture();
+    S.message = "Votre carnet est prêt. Gardez votre code sur papier.";
+    afficher();
+  },
   creer: async f => {
     const fd = new FormData(f);
     const code = String(fd.get('code')), code2 = String(fd.get('code2'));
