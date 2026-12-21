@@ -278,7 +278,50 @@ ${restaurer.replace('<details class="replie"><summary>Restaurer une sauvegarde</
 </details></main>`;
 }
 
-async function apresOuverture() {
+// ---- Mises à jour préparées par la famille (fichier chiffré avec le code de la patiente) ----
+async function dechiffrerPaquet(paquet, code) {
+  const u8 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+  const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: u8(paquet.sel), iterations: paquet.iterations, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8(paquet.iv) }, k, u8(paquet.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+function appliquerOperations(ops) {
+  const vide = v => v == null || v === '' || (Array.isArray(v) && !v.length);
+  for (const o of ops) {
+    const col = D[o.col];
+    if (!Array.isArray(col)) continue;
+    if (o.op === 'ajout') { if (!col.some(x => x.id === o.objet.id)) col.push(o.objet); continue; }
+    const x = col.find(y => y.id === o.id);
+    if (!x) continue;
+    for (const [k, v] of Object.entries(o.champs)) {
+      if (o.remplacer || vide(x[k])) x[k] = v;
+      else if (typeof x[k] === 'string' && typeof v === 'string' && !x[k].includes(v)) x[k] = `${x[k]}\n\n${v}`;
+    }
+  }
+}
+
+async function recevoirMisesAJour(code) {
+  if (!code) return;
+  let liste;
+  try { const r = await fetch('recu/mises-a-jour.json', { cache: 'no-store' }); if (!r.ok) return; liste = await r.json(); }
+  catch { return; }
+  D.majAppliquees = D.majAppliquees || [];
+  const messages = [];
+  for (const paquet of (liste.paquets || [])) {
+    if (D.majAppliquees.includes(paquet.id)) continue;
+    let maj;
+    try { maj = await dechiffrerPaquet(paquet, code); } catch { continue; }
+    appliquerOperations(maj.operations || []);
+    D.majAppliquees.push(paquet.id);
+    journal(`Mise à jour reçue : ${maj.titre || paquet.id}`);
+    if (maj.message) messages.push(maj.message);
+  }
+  if (messages.length) { await sauver(); S.message = messages.join(' '); }
+}
+
+async function apresOuverture(code) {
   D = completer(await C.chargerDonnees() || donneesVides());
   // Récupération des enregistrements interrompus (fermeture, mise en veille, plantage)
   let recup = 0;
@@ -292,6 +335,7 @@ async function apresOuverture() {
   journal('Ouverture du carnet');
   await sauver();
   if (recup) S.message = "Un enregistrement qui avait été interrompu a été récupéré. Vous le trouverez dans « Enregistrer mon rendez-vous ».";
+  await recevoirMisesAJour(code);
   C.demanderStockagePersistant();
 }
 
@@ -1269,11 +1313,7 @@ const formulaires = {
     if (!paquet) { btn.disabled = false; etat.textContent = "Impossible de récupérer le carnet. Vérifiez la connexion Internet et réessayez."; return; }
     let dos;
     try {
-      const u8 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
-      const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
-      const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: u8(paquet.sel), iterations: paquet.iterations, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8(paquet.iv) }, k, u8(paquet.ct));
-      dos = JSON.parse(new TextDecoder().decode(pt));
+      dos = await dechiffrerPaquet(paquet, code);
     } catch {
       btn.disabled = false; f.reset();
       etat.textContent = 'Code incorrect. Réessayez.';
@@ -1284,7 +1324,7 @@ const formulaires = {
     journal('Première ouverture du carnet');
     await C.creer(code, D);
     history.replaceState(null, '', '#/accueil');
-    await apresOuverture();
+    await apresOuverture(code);
     afficher();
   },
   creer: async f => {
@@ -1313,7 +1353,7 @@ const formulaires = {
       f.querySelector('input').focus();
       return;
     }
-    await apresOuverture();
+    await apresOuverture(code);
     S.activite = Date.now();
     if (!location.hash || location.hash === '#/') history.replaceState(null, '', '#/accueil');
     afficher();
@@ -1345,7 +1385,7 @@ const formulaires = {
     D = null;
     const r = await C.ouvrir(String(fd.get('code')));
     history.replaceState(null, '', '#/accueil');
-    if (r.ok) { await apresOuverture(); C.demanderStockagePersistant(); S.message = 'Votre carnet est prêt.'; }
+    if (r.ok) { await apresOuverture(String(fd.get('code'))); C.demanderStockagePersistant(); S.message = 'Votre carnet est prêt.'; }
     else S.message = 'Carnet restauré. Tapez votre code pour l\'ouvrir.';
     afficher();
   },
