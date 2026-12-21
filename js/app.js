@@ -224,6 +224,7 @@ function cleRecue() {
 
 async function ecranVerrou() {
   const existe = await C.existe();
+  try { if (sessionStorage.getItem('verrou-auto')) { sessionStorage.removeItem('verrou-auto'); S.message = S.message || 'Le carnet s\'est verrouillé automatiquement.'; } } catch { /* rien */ }
   if (existe && cleRecue()) history.replaceState(null, '', '#/accueil');
   const msg = S.message ? `<p class="message" role="status">${esc(S.message)}</p>` : '';
   S.message = null;
@@ -310,23 +311,63 @@ function appliquerOperations(ops) {
   }
 }
 
-async function recevoirMisesAJour(code) {
-  if (!code) return;
-  let liste;
-  try { const r = await fetch('recu/mises-a-jour.json', { cache: 'no-store' }); if (!r.ok) return; liste = await r.json(); }
-  catch { return; }
-  D.majAppliquees = D.majAppliquees || [];
-  const messages = [];
-  for (const paquet of (liste.paquets || [])) {
-    if (D.majAppliquees.includes(paquet.id)) continue;
-    let maj;
-    try { maj = await dechiffrerPaquet(paquet, code); } catch { continue; }
-    appliquerOperations(maj.operations || []);
-    D.majAppliquees.push(paquet.id);
-    journal(`Mise à jour reçue : ${maj.titre || paquet.id}`);
-    if (maj.message) messages.push(maj.message);
+// ---- Dossier partagé : la version la plus récente est sur le site, chiffrée avec le code commun ----
+const COLLECTIONS_PARTAGEES = ['contacts', 'etablissements', 'rdv', 'questions', 'taches', 'evenements', 'suv', 'problemes', 'medicaments', 'proches'];
+const videOuFaux = v => v == null || v === '' || v === false || (Array.isArray(v) && !v.length);
+
+const TEXTES_PERSONNELS = ['reponse', 'notes', 'notesAvant', 'compteRendu', 'decisions', 'prochainesEtapes', 'details'];
+const egal = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const copie = o => JSON.parse(JSON.stringify(o));
+
+// Fusion à trois versions : on remplace ce qui n'a pas été modifié sur l'appareil,
+// et on ajoute à la suite ce qui a été écrit localement, sans jamais l'effacer.
+function fusionnerChamp(local, k, v) {
+  const avant = local._srv ? local._srv[k] : undefined;
+  const connu = !!local._srv;
+  if (videOuFaux(v)) { /* le dossier partagé n'a rien pour ce champ */ }
+  else if (videOuFaux(local[k]) || egal(local[k], v)) local[k] = copie(v);
+  else if (connu && egal(local[k], avant)) local[k] = copie(v);
+  else if (typeof local[k] === 'string' && typeof v === 'string') { if (!local[k].includes(v)) local[k] = `${local[k]}\n\n${v}`; }
+  else if (!connu && !TEXTES_PERSONNELS.includes(k)) local[k] = copie(v);
+  else if (connu && !egal(v, avant)) local[k] = copie(v);
+  local._srv = local._srv || {};
+  local._srv[k] = copie(v);
+}
+
+function marquerPartage(donnees) {
+  for (const col of COLLECTIONS_PARTAGEES) for (const item of (donnees[col] || [])) {
+    const { _srv, ...champs } = item; item._srv = copie(champs);
   }
-  if (messages.length) { await sauver(); S.message = messages.join(' '); }
+}
+
+function fusionnerPartage(srv) {
+  for (const [k, v] of Object.entries(srv.patient || {})) if (!videOuFaux(v)) D.patient[k] = v;
+  for (const col of COLLECTIONS_PARTAGEES) {
+    for (const item of (srv[col] || [])) {
+      const local = D[col].find(x => x.id === item.id);
+      if (!local) { const n = copie(item); n._srv = copie(item); D[col].push(n); continue; }
+      for (const [k, v] of Object.entries(item)) if (k !== 'id') fusionnerChamp(local, k, v);
+    }
+  }
+}
+
+function ajouterMessage(t) { S.message = S.message ? `${S.message} ${t}` : t; }
+
+async function synchroniserPartage(code) {
+  if (!code) return;
+  let paquet;
+  try { const r = await fetch('recu/carnet.json', { cache: 'no-store' }); if (!r.ok) return; paquet = await r.json(); }
+  catch { return; } // hors ligne : on garde la version de l'appareil
+  if (!paquet.version || D.versionPartagee === paquet.version) return;
+  let dos;
+  try { dos = await dechiffrerPaquet(paquet, code); }
+  catch { ajouterMessage("Ce carnet n'a pas pu recevoir la dernière version : son code est différent du code partagé."); return; }
+  const premiere = !D.versionPartagee;
+  fusionnerPartage(dos.donnees || {});
+  D.versionPartagee = paquet.version;
+  journal('Dossier partagé mis à jour');
+  await sauver();
+  if (!premiere || dos.message) ajouterMessage(dos.message || 'Votre carnet a été mis à jour.');
 }
 
 async function apresOuverture(code) {
@@ -343,7 +384,7 @@ async function apresOuverture(code) {
   journal('Ouverture du carnet');
   await sauver();
   if (recup) S.message = "Un enregistrement qui avait été interrompu a été récupéré. Vous le trouverez dans « Enregistrer mon rendez-vous ».";
-  await recevoirMisesAJour(code);
+  await synchroniserPartage(code);
   C.demanderStockagePersistant();
 }
 
@@ -875,10 +916,10 @@ ${liste.length ? `<ul class="liste">${liste.map(r => `<li><a class="ligne" href=
 // ================= Proches =================
 
 function vueProches() {
-  const r = prochainRdv();
+  const r = prochainRdv() || [...D.rdv].sort(triRdv).reverse()[0] || null;
   return cadre('Mes proches', `<ul class="liste">${D.proches.map(p => `<li><div class="ligne"><strong>${esc(p.nom)}</strong><span>${esc(p.lien || '')}${p.telephone ? ` · <a href="tel:${esc(p.telephone.replace(/[^\d+]/g, ''))}">${esc(p.telephone)}</a>` : ''}${p.notes ? `<br>${esc(p.notes)}` : ''}</span><a class="lien" href="#/modifier/proches/${p.id}?retour=${encodeURIComponent('#/proches')}">Modifier</a></div></li>`).join('')}</ul>
 <a class="btn btn-secondaire" href="#/modifier/proches/nouveau?retour=${encodeURIComponent('#/proches')}">Ajouter un proche</a>
-${r ? blocTaches(r).replace('<h2>Organisation avec mes proches</h2>', `<h2>Organisation du ${esc(dateCourte(r.date))}</h2>`) : ''}
+${r ? blocTaches(r).replace('<h2>Organisation avec mes proches</h2>', `<h2>${rdvPasse(r) ? 'Suivi du rendez-vous' : 'Organisation'} du ${esc(dateCourte(r.date))}</h2>`) : ''}
 <section class="carte"><h2>Partager avec un proche</h2>
 <p>Rien n'est partagé automatiquement. Pour donner une information à un proche, imprimez ou enregistrez en PDF la fiche voulue, puis remettez-la vous-même.</p>
 <a class="btn" href="#/exports">Choisir quoi partager</a>
@@ -1049,6 +1090,9 @@ function vueReglages() {
 <p>Remplace l'historique, les rendez-vous, les questions et l'équipe par ceux du fichier. Les enregistrements, documents et symptômes sont conservés.</p>
 <label class="btn btn-fichier">Choisir le fichier du dossier<input class="sr" type="file" accept=".json,application/json" data-change="importer-dossier"></label></details>
 <p id="stockage" class="aide"></p></section>
+<section class="carte"><h2>Dossier partagé</h2>
+<p>${D.versionPartagee ? `Dernière version reçue : ${esc(horodatage(D.versionPartagee))}.` : 'Aucune version partagée reçue sur cet appareil.'}</p>
+<p class="aide">À chaque ouverture, le carnet vérifie s'il existe une version plus récente et l'ajoute. Ce que vous ajoutez sur cet appareil reste sur cet appareil.</p></section>
 <section class="carte"><h2>Comment vos données sont protégées</h2><ul>
 <li>Tout le carnet est chiffré sur cet appareil (AES-256). Sans le code, le contenu est illisible.</li>
 <li>Rien n'est envoyé sur Internet : pas de serveur, pas de publicité, pas de suivi.</li>
@@ -1181,7 +1225,8 @@ async function verrouiller(auto) {
   S.filtres = {}; S.toutes = {};
   S.message = auto ? 'Le carnet s\'est verrouillé automatiquement.' : null;
   history.replaceState(null, '', '#/accueil');
-  afficher();
+  if (auto) { try { sessionStorage.setItem('verrou-auto', '1'); } catch { /* rien */ } }
+  location.reload();
 }
 
 const actions = {
@@ -1336,6 +1381,8 @@ const formulaires = {
       return;
     }
     D = completer({ ...donneesVides(), ...dos.donnees });
+    marquerPartage(D);
+    D.versionPartagee = paquet.version || null;
     journal('Première ouverture du carnet');
     await C.creer(code, D);
     history.replaceState(null, '', '#/accueil');
