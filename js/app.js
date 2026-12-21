@@ -136,9 +136,17 @@ const ECHELLES = [
 
 const parId = (col, id) => (D[col] || []).find(o => o.id === id);
 const triRdv = (a, b) => (a.date + (a.heure || '')).localeCompare(b.date + (b.heure || ''));
-function prochainRdv() {
+// Un rendez-vous est passé si sa date est passée, ou s'il a eu lieu aujourd'hui et a déjà un compte rendu.
+function rdvPasse(r) {
   const a = aujourdhui();
-  return D.rdv.filter(r => r.date >= a).sort(triRdv)[0] || null;
+  return r.date < a || (r.date === a && !!(r.compteRendu || r.decisions || r.prochainesEtapes));
+}
+function prochainRdv() {
+  return D.rdv.filter(r => !rdvPasse(r)).sort(triRdv)[0] || null;
+}
+function dernierCompteRendu() {
+  const limite = decalerJour(aujourdhui(), -60);
+  return D.rdv.filter(r => rdvPasse(r) && r.compteRendu && r.date >= limite).sort(triRdv).reverse()[0] || null;
 }
 const questionsDe = id => D.questions.filter(q => q.rdvId === id);
 const tachesDe = id => D.taches.filter(t => t.rdvId === id);
@@ -370,10 +378,17 @@ ${docs.length ? `<h3>À apporter</h3><ul>${docs.map(d => `<li>${esc(d)}</li>`).j
 function vueAccueil() {
   const r = prochainRdv();
   const prenom = D.patient.prenom;
-  const taches = D.taches.filter(t => !t.fait && (!r || !t.rdvId || t.rdvId === r.id)).slice(0, 4);
+  const cr = dernierCompteRendu();
+  const taches = D.taches.filter(t => !t.fait && (!t.rdvId || (r && t.rdvId === r.id) || (cr && t.rdvId === cr.id))).slice(-4);
   const dernier = D.evenements.filter(e => ['Examen', 'Biopsie', 'Résultat'].includes(e.type)).sort((a, b) => b.date.localeCompare(a.date))[0];
   const nv = aVerifier().length;
-  const corps = `${carteRdv(r, true)}
+  const extrait = cr ? cr.compteRendu.split('\n\n').filter(x => x && !/^D'après l'enregistrement/.test(x)).slice(0, 2) : [];
+  const carteCR = cr ? `<section class="carte carte-rdv"><h2>Votre dernier rendez-vous</h2>
+<p><strong>${esc(dateLongue(cr.date))}</strong> — ${esc(cr.medecin || '')}</p>
+${extrait.map(x => `<p>${esc(x)}</p>`).join('')}
+${cr.decisions ? `<h3>Décision</h3><p class="texte">${esc(cr.decisions)}</p>` : ''}
+<a class="btn" href="#/rdv/${cr.id}">Lire le compte rendu complet</a></section>` : '';
+  const corps = `${carteCR}${carteRdv(r, true)}
 ${boutonsAccueil()}
 ${taches.length ? `<section class="carte"><h2>Tâches à faire</h2><ul class="liste-simple">${taches.map(t => `<li>${esc(t.quoi)} — <em>${t.qui ? esc(t.qui) : 'à décider'}</em></li>`).join('')}</ul><a class="lien" href="#/proches">Organiser</a></section>` : ''}
 ${dernier ? `<section class="carte"><h2>Dernier résultat reçu</h2><p><strong>${esc(dateEvt(dernier))}</strong> — ${esc(dernier.titre)}</p>${dernier.resume ? `<p>${esc(dernier.resume)}</p>` : ''}<a class="lien" href="#/historique">Voir mon historique</a></section>` : ''}
@@ -394,8 +409,8 @@ function vueDemarrage() {
 
 function vueListeRdv() {
   const a = aujourdhui();
-  const futurs = D.rdv.filter(r => r.date >= a).sort(triRdv);
-  const passes = D.rdv.filter(r => r.date < a).sort(triRdv).reverse();
+  const futurs = D.rdv.filter(r => !rdvPasse(r)).sort(triRdv);
+  const passes = D.rdv.filter(r => rdvPasse(r)).sort(triRdv).reverse();
   const item = r => `<li><a class="ligne" href="#/rdv/${r.id}"><strong>${esc(dateLongue(r.date))}${r.heure ? ', ' + esc(heureFr(r.heure)) : ''}</strong><span>${esc(r.medecin || '')}${r.lieu ? ' — ' + esc(r.lieu) : ''}</span></a></li>`;
   return cadre('Mes rendez-vous', `<a class="btn-principal" href="#/modifier/rdv/nouveau">Ajouter un rendez-vous</a>
 <h2>À venir</h2>${futurs.length ? `<ul class="liste">${futurs.map(item).join('')}</ul>` : '<p>Aucun rendez-vous à venir.</p>'}
